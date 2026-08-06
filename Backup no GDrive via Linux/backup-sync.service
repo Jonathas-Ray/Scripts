@@ -1,0 +1,12 @@
+[Unit]
+Description=Backup automático via rclone bisync
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=%h/backup-sync.fish
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
