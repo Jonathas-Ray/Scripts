@@ -1,6 +1,6 @@
 #!/bin/bash
 # ==============================================================================
-# FrameScript01_Absolute - VERSÃO FINAL (Sintaxe Blindada e Conflitos Resolvidos)
+# FrameScript01_Absolute - v2 (Linuwu-Sense resiliente a kernel via DKMS + stack de IA atual)
 # Alvo: Acer Nitro V15 | Ubuntu 26.04 LTS | RTX 4050 | Kernel 7.0
 # ==============================================================================
 set -e
@@ -23,14 +23,19 @@ sudo update-grub
 
 echo "[3/8] Implementação de Drivers NVIDIA 595 e CUDA..."
 sudo apt-get install -y nvidia-driver-595 cuda-toolkit
+# O pacote não coloca o nvcc/CUDA no PATH sozinho
+if ! grep -q "/usr/local/cuda/bin" "$HOME/.bashrc" 2>/dev/null; then
+    echo 'export PATH=/usr/local/cuda/bin:$PATH' >> "$HOME/.bashrc"
+fi
 
 echo "[4/8] Correção de Suspensão (Sleep Fix)..."
 set +e
 sudo systemctl disable nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service 2>/dev/null
 set -e
 
-echo "[5/8] Controle de Hardware (DAMX + Permissões)..."
-# Resolve bug da bateria: Remove arquivo manual para o DAMX assumir o controle nativo
+echo "[5/8] Controle de Hardware (DAMX + Linuwu-Sense via DKMS)..."
+# O limite de bateria (~80%) é assumido nativamente pelo firmware/DAMX nesta máquina.
+# Este arquivo, se existir, conflita com o controle nativo — por isso é removido.
 sudo rm -f /etc/modprobe.d/acer-wmi-battery.conf
 
 # Garante permissões para a Tecla Nitro e Sensores
@@ -38,21 +43,84 @@ sudo usermod -aG input $USER
 sudo usermod -aG linuwu_sense $USER
 
 if lsmod | grep -q acer_wmi; then sudo rmmod acer_wmi; fi
+
+# Instala o DAMX-Daemon + GUI (o instalador oficial compila o Linuwu-Sense
+# apenas para o kernel atual e NÃO usa DKMS - isso é corrigido no passo seguinte)
 curl -fsSL https://raw.githubusercontent.com/PXDiv/Div-Acer-Manager-Max/main/scripts/remoteSetup.sh -o /tmp/setup.sh
 chmod +x /tmp/setup.sh
 sudo /tmp/setup.sh
+
+# Registra o Linuwu-Sense no DKMS para sobreviver a atualizações de kernel
+# (sem isso, cada "apt upgrade" com kernel novo derruba o módulo e o DAMX
+# passa a reportar "Detected laptop type: UNKNOWN")
+LINUWU_VERSION="1.0"
+LINUWU_SRC="/usr/src/linuwu-sense-$LINUWU_VERSION"
+sudo dkms remove -m linuwu-sense -v "$LINUWU_VERSION" --all 2>/dev/null || true
+sudo rm -rf "$LINUWU_SRC"
+sudo git clone --depth 1 https://github.com/0x7375646F/Linuwu-Sense.git "$LINUWU_SRC"
+sudo bash -c "cat << EOF > $LINUWU_SRC/dkms.conf
+PACKAGE_NAME=\"linuwu-sense\"
+PACKAGE_VERSION=\"$LINUWU_VERSION\"
+BUILT_MODULE_NAME[0]=\"linuwu_sense\"
+BUILT_MODULE_LOCATION[0]=\"src\"
+DEST_MODULE_LOCATION[0]=\"/kernel/drivers/platform/x86\"
+MAKE[0]=\"make -C $LINUWU_SRC KVER=\\\$kernelver\"
+CLEAN=\"make -C $LINUWU_SRC clean\"
+AUTOINSTALL=\"yes\"
+EOF"
+sudo dkms add -m linuwu-sense -v "$LINUWU_VERSION"
+sudo dkms build -m linuwu-sense -v "$LINUWU_VERSION"
+sudo dkms install -m linuwu-sense -v "$LINUWU_VERSION"
+sudo modprobe linuwu_sense
 
 # Mapeamento da Tecla Nitro física
 set +e
 curl -fsSL https://raw.githubusercontent.com/PXDiv/Div-Acer-Manager-Max/main/scripts/MapNitroButton.sh | sudo bash 2>/dev/null
 set -e
 
-echo "[6/8] Stack de Inteligência Artificial Local..."
-echo ">>> AVISO: O download dos modelos IA (GBs) pode demorar. NÃO interrompa. <<<"
-sudo snap install lemonade-server
-sudo snap install lemonade-desktop
-sudo snap install deepseek-r1 --beta
-sudo snap install gemma3
+echo "[6/8] Fooocus (Stable Diffusion local via Docker) + Claude Code CLI..."
+# Fooocus - GUI de geração de imagem, GPU passthrough via NVIDIA Container Toolkit
+mkdir -p "$HOME/Imagens/Fooocus" "$HOME/fooocus-docker"
+if [ ! -f "$HOME/fooocus-docker/docker-compose.yml" ]; then
+cat << EOF > "$HOME/fooocus-docker/docker-compose.yml"
+services:
+  fooocus:
+    image: ghcr.io/lllyasviel/fooocus:latest
+    container_name: fooocus
+    ports:
+      - "7865:7865"
+    volumes:
+      - fooocus-data:/content/data
+      - $HOME/Imagens/Fooocus:/content/data/outputs
+    environment:
+      - CMDARGS=--listen --always-low-vram
+      - DATADIR=/content/data
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: "no"
+
+volumes:
+  fooocus-data:
+EOF
+fi
+(cd "$HOME/fooocus-docker" && docker compose up -d)
+
+# Claude Code CLI - via nvm/npm. Sem NENHUMA chave/token/senha embutida:
+# a autenticação ("claude" na primeira execução) é feita manualmente pelo usuário.
+export NVM_DIR="$HOME/.local/share/nvm"
+if [ ! -s "$NVM_DIR/nvm.sh" ]; then
+    curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash
+fi
+# shellcheck disable=SC1091
+. "$NVM_DIR/nvm.sh"
+nvm install --lts
+npm install -g @anthropic-ai/claude-code
+echo ">>> Rode 'claude' e autentique manualmente (login via navegador) na primeira execução."
 
 echo "[7/8] Gerando Verificador com Auto-Reparo..."
 cat << 'EOF' > ~/verificar_sistema.sh
@@ -60,27 +128,48 @@ cat << 'EOF' > ~/verificar_sistema.sh
 echo "=== AUDITORIA E AUTO-REPARO NITRO V15 ==="
 if nvidia-smi | grep -q "595"; then echo "[OK] GPU NVIDIA Ativa"; else echo "[FALHA] GPU Inativa"; fi
 
-if lsmod | grep -q linuwu_sense; then echo "[OK] Controle Térmico Ativo"; else 
-    echo "[!] Módulo térmico inativo. Tentando carregar..."; sudo modprobe linuwu_sense 2>/dev/null; fi
+if lsmod | grep -q linuwu_sense; then
+    echo "[OK] Controle Térmico Ativo"
+else
+    echo "[!] Módulo térmico inativo. Tentando carregar..."
+    sudo modprobe linuwu_sense 2>/dev/null
+    if lsmod | grep -q linuwu_sense; then
+        echo "[OK] Recuperado via modprobe"
+    else
+        echo "[FALHA] Módulo ausente para o kernel atual ($(uname -r)). Rode: sudo dkms install -m linuwu-sense -v 1.0 -k $(uname -r)"
+    fi
+fi
 
-if groups | grep -q "input"; then echo "[OK] Permissões de Hardware Ativas"; else 
+if groups | grep -q "input"; then echo "[OK] Permissões de Hardware Ativas"; else
     echo "[FALHA] Reinicie o computador para ativar a Tecla Nitro"; fi
 
-if snap list | grep -q lemonade; then echo "[OK] IA Online"; else echo "[FALHA] Erro na IA"; fi
+if systemctl is-active --quiet damx-daemon; then echo "[OK] DAMX Daemon Online"; else echo "[FALHA] DAMX Daemon inativo"; fi
+
+if docker ps --format '{{.Names}}' 2>/dev/null | grep -q "^fooocus$"; then
+    echo "[OK] Fooocus Online (http://localhost:7865)"
+else
+    echo "[!] Fooocus não está rodando. Tentando subir..."
+    (cd "$HOME/fooocus-docker" && docker compose up -d) 2>/dev/null
+fi
+
+if command -v claude >/dev/null 2>&1; then echo "[OK] Claude Code CLI instalado"; else echo "[FALHA] Claude Code CLI ausente"; fi
 echo "========================================="
 EOF
 chmod +x ~/verificar_sistema.sh
 
 echo "[8/8] Gerando Desinstalador Total..."
-cat << 'EOF' > desinstalar_tudo.sh
+cat << 'EOF' > ~/desinstalar_tudo.sh
 #!/bin/bash
-sudo snap remove deepseek-r1 gemma3 lemonade-server lemonade-desktop
+(cd "$HOME/fooocus-docker" && docker compose down) 2>/dev/null
+npm uninstall -g @anthropic-ai/claude-code 2>/dev/null
+sudo dkms remove -m linuwu-sense -v 1.0 --all 2>/dev/null
+sudo rm -rf /usr/src/linuwu-sense-1.0
 sudo apt-get purge -y nvidia-driver-595 cuda-toolkit epiphany-browser software-properties-gtk
-sudo sed -i 's/ibt=off//g' /etc/default/grub
+sudo sed -i 's/ nvidia-drm.modeset=1 ibt=off//g; s/nvidia-drm.modeset=1 ibt=off//g' /etc/default/grub
 sudo update-grub
 echo "Sistema resetado. Reinicie."
 EOF
-chmod +x desinstalar_tudo.sh
+chmod +x ~/desinstalar_tudo.sh
 
 echo "--------------------------------------------------------------------------------"
 echo "=== PROCESSO CONCLUÍDO! REINICIE O NOTEBOOK AGORA. ==="

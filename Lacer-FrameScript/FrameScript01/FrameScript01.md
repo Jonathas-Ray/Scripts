@@ -10,19 +10,21 @@ Eixo A: Limpeza, Preparação e Interface (Debloat & UI)
 
     Dependências: Cabeçalhos do Kernel 7.0 (linux-headers), compiladores (build-essential) e ferramentas de injeção dinâmica de drivers (dkms).
 
-Eixo B: Controle de Hardware (Térmica, RGB e Bateria)
+Eixo B: Controle de Hardware (Térmica e RGB)
 
     Removido: O driver passivo acer_wmi que impede o controle manual das ventoinhas e causa thermal throttling (superaquecimento). 
 
     Implementado (DAMX Suite):
 
-        Linuwu-Sense: Módulo de kernel de engenharia reversa para controle de hardware de baixo nível. 
+        Linuwu-Sense: Módulo de kernel de engenharia reversa (0x7375646F/Linuwu-Sense) para controle de hardware de baixo nível — ventoinhas, RGB do teclado, tecla Nitro e sensores.
 
-        Interface DAMX: Painel gráfico para gerenciar curvas de ventoinha (Eco, Balanced, Turbo) e cores do teclado. 
+        Interface DAMX: Painel gráfico (DAMX-Daemon) para gerenciar curvas de ventoinha (Eco, Balanced, Turbo) e cores do teclado. 
 
         Nitro Key: Reativação do mapeamento da tecla física "N" para abrir o painel térmico instantaneamente. 
 
-    Configurado: Limite físico de carga da bateria travado em 80% via kernel (enable_health_mode=1) para preservar a vida útil das células químicas. 
+        DKMS: O Linuwu-Sense é registrado no DKMS (`linuwu-sense`, versão `1.0`) logo após a instalação inicial. Isso é necessário porque o instalador oficial do DAMX compila o módulo apenas para o kernel em uso no momento e não usa DKMS — a cada atualização de kernel o `.ko` fica obsoleto e o DAMX-Daemon passa a reportar "Detected laptop type: UNKNOWN". Com o DKMS, o módulo é reconstruído automaticamente a cada novo kernel, do mesmo jeito que já acontece com o driver da NVIDIA.
+
+    Bateria: O limite de carga em ~80% é assumido nativamente pelo firmware/DAMX nesta máquina — não depende de nenhum arquivo `/etc/modprobe.d/acer-wmi-battery.conf` criado pelo script (esse arquivo, se existir, é removido para não conflitar com o controle nativo).
 
 Eixo C: Estabilidade de Sistema (O Valor do Risco)
 
@@ -30,13 +32,15 @@ Eixo C: Estabilidade de Sistema (O Valor do Risco)
 
     Sleep Fix: Desativação dos serviços de energia da NVIDIA (nvidia-suspend, nvidia-hibernate) que causam a falha de "tela preta" ao retornar da suspensão nos modelos Nitro. 
 
-Eixo D: Aceleração Gráfica, IA e Produtividade
+Eixo D: Aceleração Gráfica e Ferramentas de IA
 
-    NVIDIA Pro: Instalação nativa do Driver 595 e do CUDA Toolkit diretamente dos repositórios oficiais da Canonical.
+    NVIDIA Pro: Instalação nativa do Driver 595 e do CUDA Toolkit diretamente dos repositórios oficiais da Canonical. O script também garante que `/usr/local/cuda/bin` (onde fica o `nvcc`) esteja no PATH, já que o pacote não faz isso sozinho.
 
-    Inference Snaps: Implementação do DeepSeek-R1 (Beta) e Gemma 3, pré-configurados para detectar e usar os núcleos Tensor da RTX 4050 automaticamente. 
+    Fooocus: Interface de geração de imagem (Stable Diffusion) rodando via Docker Compose (`~/fooocus-docker`), com passthrough de GPU (NVIDIA Container Toolkit) e modo `--always-low-vram`, acessível em `http://localhost:7865`.
 
-    Web Apps: Suporte nativo a PWAs para fixar ferramentas de IA no dock como aplicativos, simulando a agilidade do FydeOS. 
+    Claude Code CLI: Instalado via `nvm`/`npm` (`@anthropic-ai/claude-code`). Nenhuma chave de API, token ou senha é gravada pelo script — a autenticação é feita manualmente pelo usuário (`claude`) na primeira execução, via login no navegador.
+
+    Removido do escopo: os snaps de inferência local (DeepSeek-R1, Gemma 3, lemonade-server/-desktop) saíram do script — esse eixo será reconstruído do zero em uma iteração futura.
 
 ⚙️ 2. O que fazer ANTES (Configuração do BIOS V1.31)
 
@@ -66,16 +70,16 @@ Com o sistema instalado e conectado à internet, transfira o arquivo FrameScript
 
     Execute: ./FrameScript01.sh
 
-    ⚠️ AVISO CRÍTICO: Na etapa de instalação da IA, o terminal parecerá "parado" por vários minutos. Não pressione CTRL+C. O sistema está baixando GigaBytes de modelos de linguagem (DeepSeek/Gemma). Aguarde a mensagem de conclusão. 
+    ⚠️ AVISO: Na etapa de build/instalação do Linuwu-Sense e do download da imagem Docker do Fooocus o terminal pode parecer "parado" por alguns minutos. Aguarde a mensagem de conclusão. 
 
 🔍 4. O que fazer DEPOIS (Auditoria e Calibração)
 
     Reiniciar: Passo fundamental para que os parâmetros de estabilidade (ibt=off) e os drivers de vídeo assumam o controle físico. 
 
     Verificar Integridade: Execute o script de auditoria gerado automaticamente:
-    ./verificar_sistema.sh
+    ~/verificar_sistema.sh
 
-        Este script checa se a GPU 595 está ativa, se o módulo térmico carregou e se os serviços de IA estão online. Ele possui lógica de auto-reparo para falhas comuns.
+        Este script checa se a GPU 595 está ativa, se o módulo térmico (Linuwu-Sense) carregou, se o DAMX-Daemon está online, se o container do Fooocus está rodando e se o Claude Code CLI está instalado. Ele tenta recarregar o módulo térmico via `modprobe` automaticamente se detectar falha, e indica o comando de DKMS a rodar caso o módulo esteja ausente para o kernel atual.
 
     Calibrar Ventoinhas: Abra o aplicativo DAMX, vá à aba Advanced e defina o "Fan Speed Range" (geralmente entre 128-512 ou 512-2560). 
 
