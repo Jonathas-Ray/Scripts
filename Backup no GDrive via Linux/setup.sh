@@ -1,46 +1,54 @@
-#!/usr/bin/env fish
+#!/usr/bin/env bash
+set -e
 
 # ============================================
-# setup.fish
+# setup.sh
 # Roda UMA VEZ por máquina. Faz login no Drive,
 # guarda o token no GNOME Keyring, remove o token
 # do disco e ativa o serviço de sync automático.
+# Assume um Ubuntu-based "normal" (systemd + sessão
+# gráfica com keyring já disponível via login).
 # ============================================
 
-set REMOTE_NAME "gdrive-backup"
-set SCRIPT_DIR (dirname (status --current-filename))
+REMOTE_NAME="gdrive-backup"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 echo "== Verificando dependências =="
-for pkg in rclone inotify-tools libsecret-tools
-    if not command -v (string replace "libsecret-tools" "secret-tool" $pkg) >/dev/null 2>&1
-        echo "Instalando $pkg..."
-        sudo apt install -y $pkg
-    end
-end
+declare -A BIN_FOR_PKG=( [rclone]=rclone [inotify-tools]=inotifywait [libsecret-tools]=secret-tool [coreutils]=shred )
+faltando=()
+for pkg in rclone inotify-tools libsecret-tools coreutils; do
+    bin="${BIN_FOR_PKG[$pkg]}"
+    if ! command -v "$bin" >/dev/null 2>&1; then
+        faltando+=("$pkg")
+    fi
+done
+if [ "${#faltando[@]}" -gt 0 ]; then
+    echo "Instalando: ${faltando[*]}"
+    sudo apt-get install -y "${faltando[@]}"
+fi
 
 echo "== Criando remote '$REMOTE_NAME' (vai abrir o navegador) =="
-rclone config create $REMOTE_NAME drive scope drive
+rclone config create "$REMOTE_NAME" drive scope drive
 
-set CONF_PATH (rclone config file | tail -n1)
+CONF_PATH="$(rclone config file | tail -n1)"
 
 echo "== Extraindo token e guardando no GNOME Keyring =="
-set TOKEN (rclone config show $REMOTE_NAME | grep '^token' | sed 's/^token = //')
+TOKEN="$(rclone config show "$REMOTE_NAME" | grep '^token' | sed 's/^token = //')"
 
-if test -z "$TOKEN"
+if [ -z "$TOKEN" ]; then
     echo "ERRO: não consegui extrair o token. Abortando."
     exit 1
-end
+fi
 
-echo -n "$TOKEN" | secret-tool store --label="rclone-$REMOTE_NAME" service rclone remote $REMOTE_NAME
+printf '%s' "$TOKEN" | secret-tool store --label="rclone-$REMOTE_NAME" service rclone remote "$REMOTE_NAME"
 
 echo "== Removendo token em texto plano do rclone.conf =="
-# mantém só type/scope, tira o token do arquivo em disco
-sed -i '/^token/d' $CONF_PATH
+sed -i '/^token/d' "$CONF_PATH"
 
 echo "== Instalando serviço systemd (usuário) =="
 mkdir -p ~/.config/systemd/user
-mv "$SCRIPT_DIR/backup-sync.fish" ~/backup-sync.fish
-chmod +x ~/backup-sync.fish
+mv "$SCRIPT_DIR/backup-sync.sh" ~/backup-sync.sh
+chmod +x ~/backup-sync.sh
 mv "$SCRIPT_DIR/backup-sync.service" ~/.config/systemd/user/backup-sync.service
 
 systemctl --user daemon-reload
@@ -51,9 +59,6 @@ systemctl --user status backup-sync.service --no-pager
 
 echo "== Destruindo pasta de origem (shred + remoção definitiva) =="
 cd ~
-if not command -v shred >/dev/null 2>&1
-    sudo apt install -y coreutils
-end
 find "$SCRIPT_DIR" -type f -exec shred -vzu {} \;
 rm -rf "$SCRIPT_DIR"
 echo "== Pasta de origem destruída. Nada restou em $SCRIPT_DIR =="

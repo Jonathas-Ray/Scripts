@@ -4,7 +4,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=%h/backup-sync.fish
+ExecStart=%h/backup-sync.sh
 Restart=always
 RestartSec=10
 

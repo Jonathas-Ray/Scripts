@@ -1,0 +1,4 @@
+#!/bin/bash
+# Lançador para o autostart do Puppy (~/Startup roda isto no início da sessão X).
+# Precisa do '&' pra não travar a sessão esperando o loop infinito do sync.
+nohup "$HOME/backup-sync.sh" >/dev/null 2>&1 &
