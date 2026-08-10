@@ -8,7 +8,23 @@ set -e
 # do disco e ativa o serviço de sync automático.
 # Assume um Ubuntu-based "normal" (systemd + sessão
 # gráfica com keyring já disponível via login).
+#
+# Flag --preparar: só instala as dependências (rclone
+# etc.) e para — SEM login, SEM tocar em arquivo de
+# usuário nenhum, SEM autodestruir esta pasta. Pensado
+# pra rodar dentro do chroot de "Mint Remaster Live"
+# (Passo 2), com esta pasta já copiada pra um local
+# público e fixo (/opt/gdrive-backup/ — veja
+# executar.md), porque em cada máquina real quem chama
+# este script de novo (SEM a flag) não é mais eu: é o
+# gatilho de autostart "Primeiro Login" (veja
+# primeiro-login/), rodando como o usuário real de cada
+# máquina. Por isso o login OAuth de verdade só acontece
+# ali, nunca aqui.
 # ============================================
+
+MODO_PREPARAR="no"
+[ "$1" = "--preparar" ] && MODO_PREPARAR="yes"
 
 REMOTE_NAME="gdrive-backup"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -59,6 +75,22 @@ if [ "${#faltando[@]}" -gt 0 ]; then
     spinner "Instalando..." sudo apt-get install -y "${faltando[@]}"
 fi
 
+if [ "$MODO_PREPARAR" = "yes" ]; then
+    echo
+    echo "== Modo --preparar: parando aqui de propósito =="
+    echo "Dependências instaladas. Esta pasta ($SCRIPT_DIR) continua intacta"
+    echo "(nada foi movido/apagado) — é o gatilho de 'Primeiro Login' de cada"
+    echo "máquina real que vai chamar este script de novo, sem a flag, como o"
+    echo "usuário de verdade daquela máquina. NENHUM login foi feito aqui."
+    exit 0
+fi
+
+echo "== Instalando o script e a unit do systemd (usuário) =="
+mkdir -p ~/.config/systemd/user
+cp "$SCRIPT_DIR/backup-sync.sh" ~/backup-sync.sh
+chmod +x ~/backup-sync.sh
+cp "$SCRIPT_DIR/backup-sync.service" ~/.config/systemd/user/backup-sync.service
+
 echo "== Criando remote '$REMOTE_NAME' (vai abrir o navegador) =="
 rclone config create "$REMOTE_NAME" drive scope drive
 
@@ -77,12 +109,7 @@ printf '%s' "$TOKEN" | secret-tool store --label="rclone-$REMOTE_NAME" service r
 echo "== Removendo token em texto plano do rclone.conf =="
 sed -i '/^token/d' "$CONF_PATH"
 
-echo "== Instalando serviço systemd (usuário) =="
-mkdir -p ~/.config/systemd/user
-mv "$SCRIPT_DIR/backup-sync.sh" ~/backup-sync.sh
-chmod +x ~/backup-sync.sh
-mv "$SCRIPT_DIR/backup-sync.service" ~/.config/systemd/user/backup-sync.service
-
+echo "== Habilitando e iniciando o serviço agora =="
 systemctl --user daemon-reload
 systemctl --user enable --now backup-sync.service
 

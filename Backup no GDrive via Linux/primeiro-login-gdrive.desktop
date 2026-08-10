@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Configurar backup no Google Drive
+Comment=Primeiro login: pede a conta Google e ativa o backup automático
+Exec=/usr/local/bin/primeiro-login-gdrive.sh
+X-GNOME-Autostart-enabled=true
+NoDisplay=true
