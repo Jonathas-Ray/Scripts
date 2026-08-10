@@ -13,6 +13,37 @@ set -e
 REMOTE_NAME="gdrive-backup"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# mostra spinner com tempo decorrido enquanto $@ roda em background
+spinner() {
+    msg="$1"
+    shift
+    logfile="$(mktemp)"
+    "$@" >"$logfile" 2>&1 &
+    pid=$!
+    sp='/-\|'
+    i=0
+    inicio=$(date +%s)
+    while kill -0 "$pid" 2>/dev/null; do
+        i=$(( (i + 1) % 4 ))
+        frame=$(printf '%s' "$sp" | cut -c$((i + 1)))
+        printf '\r%s %s (%ss)  ' "$msg" "$frame" "$(($(date +%s) - inicio))"
+        sleep 0.2
+    done
+    if wait "$pid"; then
+        status=0
+    else
+        status=$?
+    fi
+    if [ "$status" -eq 0 ]; then
+        printf '\r%s OK (%ss)          \n' "$msg" "$(($(date +%s) - inicio))"
+    else
+        printf '\r%s FALHOU (%ss)          \n' "$msg" "$(($(date +%s) - inicio))"
+    fi
+    cat "$logfile"
+    rm -f "$logfile"
+    return "$status"
+}
+
 echo "== Verificando dependências =="
 declare -A BIN_FOR_PKG=( [rclone]=rclone [inotify-tools]=inotifywait [libsecret-tools]=secret-tool [coreutils]=shred )
 faltando=()
@@ -24,7 +55,8 @@ for pkg in rclone inotify-tools libsecret-tools coreutils; do
 done
 if [ "${#faltando[@]}" -gt 0 ]; then
     echo "Instalando: ${faltando[*]}"
-    sudo apt-get install -y "${faltando[@]}"
+    sudo -v # pede a senha agora, em primeiro plano (senão o spinner engoliria o prompt)
+    spinner "Instalando..." sudo apt-get install -y "${faltando[@]}"
 fi
 
 echo "== Criando remote '$REMOTE_NAME' (vai abrir o navegador) =="

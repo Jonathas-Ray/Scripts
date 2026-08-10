@@ -11,18 +11,54 @@ exec > >(tee -a "$LOG_FILE") 2>&1
 
 echo "=== INICIANDO TRANSFORMAÇÃO ABSOLUTA DO SISTEMA ==="
 
+# mostra spinner com tempo decorrido enquanto $@ roda em background
+spinner() {
+    msg="$1"
+    shift
+    logfile="$(mktemp)"
+    "$@" >"$logfile" 2>&1 &
+    pid=$!
+    sp='/-\|'
+    i=0
+    inicio=$(date +%s)
+    while kill -0 "$pid" 2>/dev/null; do
+        i=$(( (i + 1) % 4 ))
+        frame=$(printf '%s' "$sp" | cut -c$((i + 1)))
+        printf '\r%s %s (%ss)  ' "$msg" "$frame" "$(($(date +%s) - inicio))"
+        sleep 0.2
+    done
+    if wait "$pid"; then
+        status=0
+    else
+        status=$?
+    fi
+    if [ "$status" -eq 0 ]; then
+        printf '\r%s OK (%ss)          \n' "$msg" "$(($(date +%s) - inicio))"
+    else
+        printf '\r%s FALHOU (%ss)          \n' "$msg" "$(($(date +%s) - inicio))"
+    fi
+    cat "$logfile"
+    rm -f "$logfile"
+    return "$status"
+}
+
+# pede a senha do sudo agora, em primeiro plano — o script inteiro usa sudo
+# dentro do spinner (background), que engoliria o prompt de senha
+sudo -v
+
 echo "[1/8] Limpeza e Preparação (Debloat)..."
-sudo apt-get remove --purge -y gnome-mahjongg gnome-mines gnome-sudoku aisleriot
-sudo apt-get autoremove -y
-sudo apt-get update && sudo apt-get upgrade -y
-sudo apt-get install -y git build-essential linux-headers-$(uname -r) dkms curl ca-certificates lzip sqlite3 brightnessctl epiphany-browser software-properties-gtk
+spinner "Removendo joguinhos padrão..." sudo apt-get remove --purge -y gnome-mahjongg gnome-mines gnome-sudoku aisleriot
+spinner "Autoremove..." sudo apt-get autoremove -y
+spinner "Atualizando lista de pacotes..." sudo apt-get update
+spinner "Fazendo upgrade do sistema..." sudo apt-get upgrade -y
+spinner "Instalando dependências base..." sudo apt-get install -y git build-essential linux-headers-$(uname -r) dkms curl ca-certificates lzip sqlite3 brightnessctl epiphany-browser software-properties-gtk
 
 echo "[2/8] Estabilização do Kernel e GRUB (Fix HDMI/Freeze)..."
 sudo sed -i 's/GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="quiet splash nvidia-drm.modeset=1 ibt=off"/' /etc/default/grub
-sudo update-grub
+spinner "Atualizando GRUB..." sudo update-grub
 
 echo "[3/8] Implementação de Drivers NVIDIA 595 e CUDA..."
-sudo apt-get install -y nvidia-driver-595 cuda-toolkit
+spinner "Instalando driver NVIDIA + CUDA toolkit..." sudo apt-get install -y nvidia-driver-595 cuda-toolkit
 # O pacote não coloca o nvcc/CUDA no PATH sozinho
 if ! grep -q "/usr/local/cuda/bin" "$HOME/.bashrc" 2>/dev/null; then
     echo 'export PATH=/usr/local/cuda/bin:$PATH' >> "$HOME/.bashrc"
@@ -46,9 +82,10 @@ if lsmod | grep -q acer_wmi; then sudo rmmod acer_wmi; fi
 
 # Instala o DAMX-Daemon + GUI (o instalador oficial compila o Linuwu-Sense
 # apenas para o kernel atual e NÃO usa DKMS - isso é corrigido no passo seguinte)
-curl -fsSL https://raw.githubusercontent.com/PXDiv/Div-Acer-Manager-Max/main/scripts/remoteSetup.sh -o /tmp/setup.sh
+echo "Baixando instalador do DAMX..."
+curl -fL --progress-bar https://raw.githubusercontent.com/PXDiv/Div-Acer-Manager-Max/main/scripts/remoteSetup.sh -o /tmp/setup.sh
 chmod +x /tmp/setup.sh
-sudo /tmp/setup.sh
+spinner "Instalando DAMX-Daemon + GUI..." sudo /tmp/setup.sh
 
 # Registra o Linuwu-Sense no DKMS para sobreviver a atualizações de kernel
 # (sem isso, cada "apt upgrade" com kernel novo derruba o módulo e o DAMX
@@ -57,7 +94,7 @@ LINUWU_VERSION="1.0"
 LINUWU_SRC="/usr/src/linuwu-sense-$LINUWU_VERSION"
 sudo dkms remove -m linuwu-sense -v "$LINUWU_VERSION" --all 2>/dev/null || true
 sudo rm -rf "$LINUWU_SRC"
-sudo git clone --depth 1 https://github.com/0x7375646F/Linuwu-Sense.git "$LINUWU_SRC"
+spinner "Clonando Linuwu-Sense..." sudo git clone --depth 1 https://github.com/0x7375646F/Linuwu-Sense.git "$LINUWU_SRC"
 sudo bash -c "cat << EOF > $LINUWU_SRC/dkms.conf
 PACKAGE_NAME=\"linuwu-sense\"
 PACKAGE_VERSION=\"$LINUWU_VERSION\"
@@ -69,7 +106,7 @@ CLEAN=\"make -C $LINUWU_SRC clean\"
 AUTOINSTALL=\"yes\"
 EOF"
 sudo dkms add -m linuwu-sense -v "$LINUWU_VERSION"
-sudo dkms build -m linuwu-sense -v "$LINUWU_VERSION"
+spinner "Compilando módulo Linuwu-Sense (DKMS)..." sudo dkms build -m linuwu-sense -v "$LINUWU_VERSION"
 sudo dkms install -m linuwu-sense -v "$LINUWU_VERSION"
 sudo modprobe linuwu_sense
 
@@ -108,18 +145,21 @@ volumes:
   fooocus-data:
 EOF
 fi
-(cd "$HOME/fooocus-docker" && docker compose up -d)
+spinner "Baixando imagem e subindo o Fooocus (Docker)..." sh -c "cd '$HOME/fooocus-docker' && docker compose up -d"
 
 # Claude Code CLI - via nvm/npm. Sem NENHUMA chave/token/senha embutida:
 # a autenticação ("claude" na primeira execução) é feita manualmente pelo usuário.
 export NVM_DIR="$HOME/.local/share/nvm"
 if [ ! -s "$NVM_DIR/nvm.sh" ]; then
-    curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash
+    echo "Baixando instalador do nvm..."
+    curl -fL --progress-bar https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh -o /tmp/nvm-install.sh
+    spinner "Instalando nvm..." bash /tmp/nvm-install.sh
+    rm -f /tmp/nvm-install.sh
 fi
 # shellcheck disable=SC1091
 . "$NVM_DIR/nvm.sh"
-nvm install --lts
-npm install -g @anthropic-ai/claude-code
+spinner "Instalando Node LTS (nvm)..." nvm install --lts
+spinner "Instalando Claude Code CLI (npm)..." npm install -g @anthropic-ai/claude-code
 echo ">>> Rode 'claude' e autentique manualmente (login via navegador) na primeira execução."
 
 echo "[7/8] Gerando Verificador com Auto-Reparo..."

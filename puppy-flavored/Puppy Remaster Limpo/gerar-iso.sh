@@ -28,6 +28,37 @@ pausa() {
     read -r _
 }
 
+# mostra spinner com tempo decorrido enquanto $@ roda em background
+spinner() {
+    msg="$1"
+    shift
+    logfile="$(mktemp)"
+    "$@" >"$logfile" 2>&1 &
+    pid=$!
+    sp='/-\|'
+    i=0
+    inicio=$(date +%s)
+    while kill -0 "$pid" 2>/dev/null; do
+        i=$(( (i + 1) % 4 ))
+        frame=$(printf '%s' "$sp" | cut -c$((i + 1)))
+        printf '\r%s %s (%ss)  ' "$msg" "$frame" "$(($(date +%s) - inicio))"
+        sleep 0.2
+    done
+    if wait "$pid"; then
+        status=0
+    else
+        status=$?
+    fi
+    if [ "$status" -eq 0 ]; then
+        printf '\r%s OK (%ss)          \n' "$msg" "$(($(date +%s) - inicio))"
+    else
+        printf '\r%s FALHOU (%ss)          \n' "$msg" "$(($(date +%s) - inicio))"
+    fi
+    cat "$logfile"
+    rm -f "$logfile"
+    return "$status"
+}
+
 echo "== Passo 0/4: o que vai (e o que NÃO vai) pra dentro da ISO =="
 echo "O remaster captura o que estiver no disco AGORA — não é só 'os pacotes"
 echo "que o apt baixar', são também os SCRIPTS que a gente colocou (backup"
@@ -71,8 +102,7 @@ for BIN_PKG in mksquashfs:squashfs-tools mkisofs:genisoimage isohybrid:syslinux-
     command -v "$BIN" >/dev/null 2>&1 || FALTANDO="$FALTANDO $PKG"
 done
 if [ -n "$FALTANDO" ]; then
-    echo "Instalando:$FALTANDO"
-    apt-get install -y $FALTANDO 2>/dev/null || pkg install -y $FALTANDO
+    spinner "Instalando:$FALTANDO..." sh -c "apt-get install -y $FALTANDO 2>/dev/null || pkg install -y $FALTANDO"
 fi
 
 echo
